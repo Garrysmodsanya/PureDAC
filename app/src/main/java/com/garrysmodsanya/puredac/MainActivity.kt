@@ -536,8 +536,7 @@ private fun HomeScreen(
                     ) {
                         Text("ТВОЯ МУЗЫКА", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            "Вся коллекция.
-Без интернета.",
+                            "Вся коллекция.\\nБез интернета.",
                             color = Color.White,
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
