@@ -87,6 +87,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -97,6 +98,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1132,9 +1134,11 @@ private fun CoverArt(
     radius: androidx.compose.ui.unit.Dp = 14.dp,
     artworkPath: String? = null
 ) {
-    val bitmap = remember(artworkPath) {
-        artworkPath?.let { path ->
-            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = artworkPath) {
+        value = withContext(Dispatchers.IO) {
+            artworkPath?.let { path ->
+                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            }
         }
     }
     if (bitmap != null) {
