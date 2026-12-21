@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -119,10 +120,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Accent = Color(0xFFFA233B)
-private val PageBackground = Color(0xFFF7F7F9)
-private val MainText = Color(0xFF17171A)
-private val SecondaryText = Color(0xFF85858D)
+private val Accent = Color(0xFF007AFF)
+private val PageBackground = Color(0xFFF5F5F7)
+private val MainText = Color(0xFF1C1C1E)
+private val SecondaryText = Color(0xFF6E6E73)
 private val palettes = listOf(
     listOf(Color(0xFF31204F), Color(0xFFCE5575)),
     listOf(Color(0xFF123D4A), Color(0xFF5BA58D)),
@@ -205,7 +206,14 @@ private fun toAudioTrack(uri: Uri, metadata: AudioMetadata) = AudioTrack(
 private enum class MainTab { LISTEN, LIBRARY, SEARCH, AUDIO }
 private enum class LibraryMode { TRACKS, ALBUMS, ARTISTS, FAVORITES }
 private enum class TrackSort { ADDED, TITLE, ARTIST, ALBUM }
-private data class UsbAudioInfo(val name: String, val id: Int, val sampleRates: List<Int>, val encodings: List<String>, val channelCounts: List<Int>)
+private data class UsbAudioInfo(
+    val name: String,
+    val id: Int,
+    val sampleRates: List<Int>,
+    val encodings: List<String>,
+    val channelCounts: List<Int>,
+    val bitPerfectFormats: List<String>
+)
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -235,6 +243,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
     var showNowPlaying by remember { mutableStateOf(false) }
     var libraryMode by remember { mutableStateOf(LibraryMode.TRACKS) }
     var usbAudioInfo by remember { mutableStateOf(getUsbAudioInfo(context)) }
+    var bitPerfectReport by remember { mutableStateOf(BitPerfectReport.notRequested()) }
 
     val sessionToken = remember(context) {
         SessionToken(context, ComponentName(context, PureDacPlaybackService::class.java))
@@ -315,6 +324,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
                 usbAudioInfo = getUsbAudioInfo(context)
                 usbOutputDetected = usbAudioInfo != null
+                if (usbAudioInfo == null) bitPerfectReport = BitPerfectReport.notRequested()
             }
         }
         audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
@@ -338,6 +348,13 @@ fun PureDacScreen(contentResolver: ContentResolver) {
         queueTrackIndices = safeIndices
         currentIndex = safeIndices[start]
         playbackError = null
+        val selectedTrack = tracks[safeIndices[start]]
+        bitPerfectReport = UsbBitPerfectController.request(
+            context = context,
+            sampleRate = selectedTrack.sampleRate,
+            bitDepth = selectedTrack.bitDepth,
+            channels = selectedTrack.channels
+        )
         mediaController.setMediaItems(
             safeIndices.map { buildMediaItems(listOf(tracks[it])).first() },
             start,
@@ -434,6 +451,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
             durationMs = durationMs,
             isFavorite = tracks.getOrNull(currentIndex)?.let { favorites.contains(it.uri.toString()) } == true,
             isUsbConnected = usbOutputDetected,
+            bitPerfectReport = bitPerfectReport,
             isSeeking = isSeeking,
             seekPosition = seekPosition,
             shuffleEnabled = controller?.shuffleModeEnabled == true,
@@ -487,9 +505,11 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                         )
                     }
                     NavigationBar(
-                        containerColor = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            .clip(RoundedCornerShape(28.dp)),
+                        containerColor = Color.White.copy(alpha = 0.96f),
                         contentColor = MainText,
-                        tonalElevation = 8.dp
+                        tonalElevation = 10.dp
                     ) {
                         NavigationBarItem(
                             selected = selectedTab == MainTab.LISTEN,
@@ -605,6 +625,17 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     usbInfo = usbAudioInfo,
                     currentTrack = tracks.getOrNull(currentIndex),
                     totalTracks = tracks.size,
+                    bitPerfectReport = bitPerfectReport,
+                    onRequestBitPerfect = {
+                        tracks.getOrNull(currentIndex)?.let { track ->
+                            bitPerfectReport = UsbBitPerfectController.request(
+                                context = context,
+                                sampleRate = track.sampleRate,
+                                bitDepth = track.bitDepth,
+                                channels = track.channels
+                            )
+                        }
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -616,7 +647,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
 private fun navColors() = NavigationBarItemDefaults.colors(
     selectedIconColor = Accent,
     selectedTextColor = Accent,
-    indicatorColor = Color(0xFFFFE6E9),
+    indicatorColor = Color(0xFFE7F1FF),
     unselectedIconColor = Color(0xFF8C8C93),
     unselectedTextColor = Color(0xFF8C8C93)
 )
@@ -648,7 +679,7 @@ private fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("PureDAC", style = MaterialTheme.typography.titleMedium, color = Accent, fontWeight = FontWeight.Bold)
+                    Text("puredac", style = MaterialTheme.typography.titleMedium, color = MainText, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
                     Text(
                         "Слушай своё",
                         style = MaterialTheme.typography.headlineLarge,
@@ -678,7 +709,7 @@ private fun HomeScreen(
                         .fillMaxSize()
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFFFA233B), Color(0xFFB91D48), Color(0xFF642D62))
+                                listOf(Color(0xFF101114), Color(0xFF1E2D43), Color(0xFF164A83))
                             )
                         )
                         .padding(22.dp)
@@ -687,9 +718,9 @@ private fun HomeScreen(
                         modifier = Modifier.align(Alignment.CenterStart),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("ТВОЯ МУЗЫКА", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("YOUR SOUND · OFFLINE", color = Color.White.copy(alpha = 0.74f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                         Text(
-                            "Вся коллекция.\\nБез интернета.",
+                            "Твоя коллекция.\\nВ твоём контроле.",
                             color = Color.White,
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
@@ -1059,7 +1090,7 @@ private fun QuickTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFFFE7EA)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFE7F1FF)) {
                 Icon(icon, contentDescription = null, tint = Accent, modifier = Modifier.padding(9.dp).size(22.dp))
             }
             Column {
@@ -1300,6 +1331,7 @@ private fun NowPlayingScreen(
     seekPosition: Float,
     shuffleEnabled: Boolean,
     repeatMode: Int,
+    bitPerfectReport: BitPerfectReport,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
@@ -1313,7 +1345,7 @@ private fun NowPlayingScreen(
     val safeDuration = durationMs.coerceAtLeast(1L).toFloat()
     val shownPosition = if (isSeeking) seekPosition else playbackPosition.toFloat().coerceIn(0f, safeDuration)
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF7F3F4)) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF5F5F7)) {
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1453,10 +1485,18 @@ private fun NowPlayingScreen(
                     }
                 }
                 Text(
-                    "Bit-perfect пока не подтверждён",
+                    bitPerfectReport.title,
                     modifier = Modifier.padding(top = 8.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = SecondaryText
+                    color = if (bitPerfectReport.requestAccepted) Color(0xFF247A42) else SecondaryText
+                )
+                Text(
+                    bitPerfectReport.detail,
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SecondaryText,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1468,6 +1508,8 @@ private fun AudioDiagnosticsScreen(
     usbInfo: UsbAudioInfo?,
     currentTrack: AudioTrack?,
     totalTracks: Int,
+    bitPerfectReport: BitPerfectReport,
+    onRequestBitPerfect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -1521,6 +1563,15 @@ private fun AudioDiagnosticsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = SecondaryText
                         )
+                        Divider()
+                        Text("Системный BIT-PERFECT", style = MaterialTheme.typography.labelLarge, color = MainText)
+                        Text(
+                            if (usbInfo.bitPerfectFormats.isEmpty())
+                                "Прошивка телефона не объявила доступные bit-perfect USB-форматы."
+                            else usbInfo.bitPerfectFormats.joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SecondaryText
+                        )
                     } else {
                         Text(
                             "Подключи Jade JA11 через USB-C. Android должен определить его как USB-аудиоустройство.",
@@ -1563,18 +1614,24 @@ private fun AudioDiagnosticsScreen(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E7))
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("О СТАТУСЕ BIT-PERFECT", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9B5B18), fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("BIT-PERFECT · СОСТОЯНИЕ ВЫВОДА", style = MaterialTheme.typography.labelSmall, color = Accent, fontWeight = FontWeight.Bold)
+                    Text(bitPerfectReport.title, style = MaterialTheme.typography.titleMedium, color = MainText, fontWeight = FontWeight.Bold)
+                    Text(bitPerfectReport.detail, style = MaterialTheme.typography.bodyMedium, color = SecondaryText)
+                    Button(onClick = onRequestBitPerfect, enabled = usbInfo != null && currentTrack != null) {
+                        Text("Проверить и запросить режим")
+                    }
+                    Divider()
                     Text(
-                        "Эта версия читает параметры исходного FLAC и возможности, объявленные USB-устройством. Она пока использует стандартный аудиотракт Android и не подтверждает эксклюзивный вывод или отсутствие ресэмплинга.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MainText
+                        "В PureDAC 0.6 системный BIT_PERFECT запрашивается только для точного совпадения частоты, каналов и PCM 16-bit с режимом, который объявила прошивка. Для 24/32-bit текущий Media3-рендерер не гарантирует сохранение исходной разрядности; приложение не будет помечать такой файл как bit-perfect.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SecondaryText
                     )
                     Text(
-                        "Для подтверждения bit-perfect нужно отдельно проверить фактическую частоту сигнала на Jade JA11 и исключить системную обработку на Honor X8b.",
+                        "Даже принятый Android запрос — не лабораторное подтверждение потока. Нужна проверка на Honor X8b + JadeAudio JA11.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SecondaryText
                     )
@@ -1601,12 +1658,31 @@ private fun getUsbAudioInfo(context: Context): UsbAudioInfo? {
         }
     }.distinct()
 
+    val bitPerfectFormats = if (Build.VERSION.SDK_INT >= 34) {
+        runCatching {
+            manager.getSupportedMixerAttributes(device)
+                .filter { it.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
+                .map { mixer ->
+                    val format = mixer.format
+                    val encoding = when (format.encoding) {
+                        android.media.AudioFormat.ENCODING_PCM_16BIT -> "PCM 16-bit"
+                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM 24-bit"
+                        android.media.AudioFormat.ENCODING_PCM_32BIT -> "PCM 32-bit"
+                        else -> "encoding ${format.encoding}"
+                    }
+                    "$encoding · ${format.sampleRate} Hz · ${format.channelCount} ch"
+                }
+                .distinct()
+        }.getOrDefault(emptyList())
+    } else emptyList()
+
     return UsbAudioInfo(
         name = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB Audio Device",
         id = device.id,
         sampleRates = device.sampleRates.toList().filter { it > 0 }.distinct(),
         encodings = encodings,
-        channelCounts = device.channelCounts.toList().filter { it > 0 }.distinct()
+        channelCounts = device.channelCounts.toList().filter { it > 0 }.distinct(),
+        bitPerfectFormats = bitPerfectFormats
     )
 }
 
