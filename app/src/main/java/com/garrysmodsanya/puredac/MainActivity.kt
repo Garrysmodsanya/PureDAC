@@ -331,20 +331,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
         if (index !in tracks.indices) return
         currentIndex = index
         playbackError = null
-        val queue = tracks.map { track ->
-            val metadataBuilder = MediaMetadata.Builder()
-                .setTitle(track.name)
-                .setArtist(track.artist)
-                .setAlbumTitle(track.album)
-            track.artworkPath?.let { path ->
-                metadataBuilder.setArtworkUri(Uri.fromFile(java.io.File(path)))
-            }
-            MediaItem.Builder()
-                .setUri(track.uri)
-                .setMediaMetadata(metadataBuilder.build())
-                .build()
-        }
-        mediaController.setMediaItems(queue, index, 0L)
+        mediaController.setMediaItems(buildMediaItems(tracks), index, 0L)
         mediaController.prepare()
         mediaController.play()
     }
@@ -552,13 +539,33 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     currentIndex = currentIndex,
                     isPlaying = isPlaying,
                     onRemove = { track ->
-                        val index = tracks.indexOf(track)
+                        val removedIndex = tracks.indexOf(track)
+                        val currentUri = tracks.getOrNull(currentIndex)?.uri
+                        val wasPlaying = controller?.isPlaying == true
+                        val oldPosition = controller?.currentPosition ?: 0L
+
                         tracks.remove(track)
                         favorites.remove(track.uri.toString())
                         persistTracks()
                         persistFavorites()
-                        if (currentIndex == index) currentIndex = -1
-                        else if (index in 0 until currentIndex) currentIndex -= 1
+
+                        val newCurrentIndex = currentUri?.let { uri ->
+                            tracks.indexOfFirst { it.uri == uri }
+                        } ?: -1
+
+                        if (newCurrentIndex >= 0) {
+                            currentIndex = newCurrentIndex
+                            controller?.setMediaItems(buildMediaItems(tracks), newCurrentIndex, oldPosition)
+                            controller?.prepare()
+                            if (wasPlaying) controller?.play()
+                        } else if (currentUri == track.uri || tracks.isEmpty()) {
+                            controller?.stop()
+                            controller?.clearMediaItems()
+                            currentIndex = -1
+                            isPlaying = false
+                        } else if (removedIndex in 0 until currentIndex) {
+                            currentIndex -= 1
+                        }
                     },
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -1561,6 +1568,21 @@ private fun getUsbAudioInfo(context: Context): UsbAudioInfo? {
         channelCounts = device.channelCounts.toList().filter { it > 0 }.distinct()
     )
 }
+
+private fun buildMediaItems(tracks: List<AudioTrack>): List<MediaItem> =
+    tracks.map { track ->
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(track.name)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+        track.artworkPath?.let { path ->
+            metadataBuilder.setArtworkUri(Uri.fromFile(java.io.File(path)))
+        }
+        MediaItem.Builder()
+            .setUri(track.uri)
+            .setMediaMetadata(metadataBuilder.build())
+            .build()
+    }
 
 private fun collectFlacDocumentUris(root: DocumentFile): List<Uri> {
     val result = mutableListOf<Uri>()
