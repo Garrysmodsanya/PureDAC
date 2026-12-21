@@ -223,6 +223,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
     var isPlaying by remember { mutableStateOf(false) }
     var playbackState by remember { mutableStateOf(Player.STATE_IDLE) }
     var currentIndex by remember { mutableStateOf(-1) }
+    var queueTrackIndices by remember { mutableStateOf(tracks.indices.toList()) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var playbackPosition by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
@@ -271,7 +272,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    currentIndex = mediaController.currentMediaItemIndex
+                    currentIndex = queueTrackIndices.getOrNull(mediaController.currentMediaItemIndex) ?: -1
                     durationMs = mediaController.duration.coerceAtLeast(0L)
                     playbackPosition = 0L
                     playbackError = null
@@ -295,7 +296,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                 playbackState = activeController.playbackState
                 isPlaying = activeController.isPlaying
                 val index = activeController.currentMediaItemIndex
-                if (index >= 0) currentIndex = index
+                if (index >= 0) currentIndex = queueTrackIndices.getOrNull(index) ?: -1
             }
             delay(350)
         }
@@ -329,14 +330,26 @@ fun PureDacScreen(contentResolver: ContentResolver) {
         persistFavorites()
     }
 
-    fun playTrack(index: Int) {
+    fun playQueue(indices: List<Int>, startTrackIndex: Int = 0) {
         val mediaController = controller ?: return
-        if (index !in tracks.indices) return
-        currentIndex = index
+        val safeIndices = indices.filter { it in tracks.indices }.distinct()
+        if (safeIndices.isEmpty()) return
+        val start = startTrackIndex.coerceIn(0, safeIndices.lastIndex)
+        queueTrackIndices = safeIndices
+        currentIndex = safeIndices[start]
         playbackError = null
-        mediaController.setMediaItems(buildMediaItems(tracks), index, 0L)
+        mediaController.setMediaItems(
+            safeIndices.map { buildMediaItems(listOf(tracks[it])).first() },
+            start,
+            0L
+        )
         mediaController.prepare()
         mediaController.play()
+    }
+
+    fun playTrack(index: Int) {
+        if (index !in tracks.indices) return
+        playQueue(tracks.indices.toList(), index)
     }
 
     suspend fun importAudioUris(uris: List<Uri>, permissionUri: Uri? = null) {
@@ -538,6 +551,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     },
                     onAddFolder = { folderPicker.launch(null) },
                     onPlay = { playTrack(it) },
+                    onPlayQueue = { playQueue(it) },
                     onFavorite = { toggleFavorite(it) },
                     currentIndex = currentIndex,
                     isPlaying = isPlaying,
@@ -557,6 +571,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                         } ?: -1
 
                         if (newCurrentIndex >= 0) {
+                            queueTrackIndices = tracks.indices.toList()
                             currentIndex = newCurrentIndex
                             controller?.setMediaItems(buildMediaItems(tracks), newCurrentIndex, oldPosition)
                             controller?.prepare()
@@ -564,6 +579,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                         } else if (currentUri == track.uri || tracks.isEmpty()) {
                             controller?.stop()
                             controller?.clearMediaItems()
+                            queueTrackIndices = emptyList()
                             currentIndex = -1
                             isPlaying = false
                         } else if (removedIndex in 0 until currentIndex) {
@@ -615,6 +631,7 @@ private fun HomeScreen(
     onOpenLibrary: () -> Unit,
     onOpenFavorites: () -> Unit,
     onPlay: (Int) -> Unit,
+    onPlayQueue: (List<Int>) -> Unit,
     onFavorite: (AudioTrack) -> Unit,
     currentIndex: Int,
     isPlaying: Boolean,
@@ -887,7 +904,7 @@ private fun LibraryScreen(
                 itemsIndexed(albums, key = { _, group -> "${group.first.first}|${group.first.second}" }) { _, group ->
                     val first = group.second.first()
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onPlay(first.index) }.padding(vertical = 5.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { onPlayQueue(group.second.map { it.index }) }.padding(vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CoverArt(first.value.name, Modifier.size(64.dp), 11.dp, first.value.artworkPath)
@@ -905,7 +922,7 @@ private fun LibraryScreen(
                 itemsIndexed(artists, key = { _, group -> group.first }) { _, group ->
                     val first = group.second.first()
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onPlay(first.index) }.padding(vertical = 7.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { onPlayQueue(group.second.map { it.index }) }.padding(vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CoverArt(group.first, Modifier.size(58.dp), 29.dp, first.value.artworkPath)
