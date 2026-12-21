@@ -140,16 +140,20 @@ internal object AudioMetadataReader {
         val extractor = MediaExtractor()
         return try {
             extractor.setDataSource(context, uri, null)
-            for (index in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(index)
-                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("audio/")) {
-                    ExtractorInfo(
-                        sampleRate = format.intOrZero(MediaFormat.KEY_SAMPLE_RATE),
-                        channels = format.intOrZero(MediaFormat.KEY_CHANNEL_COUNT),
-                        mimeType = mime
-                    )
-                } else null
+            buildList {
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/")) {
+                        add(
+                            ExtractorInfo(
+                                sampleRate = format.intOrZero(MediaFormat.KEY_SAMPLE_RATE),
+                                channels = format.intOrZero(MediaFormat.KEY_CHANNEL_COUNT),
+                                mimeType = mime
+                            )
+                        )
+                    }
+                }
             }.firstOrNull() ?: ExtractorInfo()
         } catch (_: Exception) {
             ExtractorInfo()
