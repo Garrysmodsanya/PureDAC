@@ -1486,7 +1486,7 @@ private fun getUsbAudioInfo(context: Context): UsbAudioInfo? {
         it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
     } ?: return null
 
-    val encodings = device.encodings.orEmpty().mapNotNull { encoding ->
+    val encodings = device.encodings.toList().mapNotNull { encoding ->
         when (encoding) {
             android.media.AudioFormat.ENCODING_PCM_8BIT -> "PCM 8-bit"
             android.media.AudioFormat.ENCODING_PCM_16BIT -> "PCM 16-bit"
@@ -1500,9 +1500,9 @@ private fun getUsbAudioInfo(context: Context): UsbAudioInfo? {
     return UsbAudioInfo(
         name = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB Audio Device",
         id = device.id,
-        sampleRates = device.sampleRates.orEmpty().filter { it > 0 }.distinct(),
+        sampleRates = device.sampleRates.toList().filter { it > 0 }.distinct(),
         encodings = encodings,
-        channelCounts = device.channelCounts.orEmpty().filter { it > 0 }.distinct()
+        channelCounts = device.channelCounts.toList().filter { it > 0 }.distinct()
     )
 }
 
