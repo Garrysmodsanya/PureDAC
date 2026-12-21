@@ -480,8 +480,8 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     onAddMusic = {
                         picker.launch(arrayOf("audio/flac", "audio/*", "application/octet-stream"))
                     },
-                    onOpenLibrary = { selectedTab = MainTab.LIBRARY; favoritesOnly = false },
-                    onOpenFavorites = { selectedTab = MainTab.LIBRARY; favoritesOnly = true },
+                    onOpenLibrary = { selectedTab = MainTab.LIBRARY; libraryMode = LibraryMode.TRACKS },
+                    onOpenFavorites = { selectedTab = MainTab.LIBRARY; libraryMode = LibraryMode.FAVORITES },
                     onPlay = { playTrack(it) },
                     onFavorite = { toggleFavorite(it) },
                     currentIndex = currentIndex,
@@ -731,8 +731,8 @@ private fun HomeScreen(
 private fun LibraryScreen(
     tracks: List<AudioTrack>,
     favorites: List<String>,
-    favoritesOnly: Boolean,
-    onFavoritesOnlyChange: (Boolean) -> Unit,
+    mode: LibraryMode,
+    onModeChange: (LibraryMode) -> Unit,
     onAddMusic: () -> Unit,
     onPlay: (Int) -> Unit,
     onFavorite: (AudioTrack) -> Unit,
@@ -742,8 +742,15 @@ private fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val visible = tracks.withIndex().filter {
-        !favoritesOnly || favorites.contains(it.value.uri.toString())
+        mode != LibraryMode.FAVORITES || favorites.contains(it.value.uri.toString())
     }
+    val albums = visible.groupBy {
+        val track = it.value
+        track.album.ifBlank { "Без названия" } to track.albumArtist.ifBlank { track.artist }
+    }.toList().sortedBy { it.first.first.lowercase() }
+    val artists = visible.groupBy {
+        it.value.artist.ifBlank { it.value.albumArtist.ifBlank { "Неизвестный исполнитель" } }
+    }.toList().sortedBy { it.first.lowercase() }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -770,33 +777,72 @@ private fun LibraryScreen(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                FilterPill("Все треки", selected = !favoritesOnly) { onFavoritesOnlyChange(false) }
-                FilterPill("Избранное", selected = favoritesOnly) { onFavoritesOnlyChange(true) }
+                FilterPill("Треки", selected = mode == LibraryMode.TRACKS) { onModeChange(LibraryMode.TRACKS) }
+                FilterPill("Альбомы", selected = mode == LibraryMode.ALBUMS) { onModeChange(LibraryMode.ALBUMS) }
+                FilterPill("Исполнители", selected = mode == LibraryMode.ARTISTS) { onModeChange(LibraryMode.ARTISTS) }
+                FilterPill("Избранное", selected = mode == LibraryMode.FAVORITES) { onModeChange(LibraryMode.FAVORITES) }
             }
         }
         item {
-            Text(
-                if (favoritesOnly) "${visible.size} в избранном" else "${visible.size} композиций",
-                style = MaterialTheme.typography.titleSmall,
-                color = SecondaryText
-            )
+            val countLabel = when (mode) {
+                LibraryMode.ALBUMS -> "${albums.size} альбомов"
+                LibraryMode.ARTISTS -> "${artists.size} исполнителей"
+                LibraryMode.FAVORITES -> "${visible.size} в избранном"
+                else -> "${visible.size} композиций"
+            }
+            Text(countLabel, style = MaterialTheme.typography.titleSmall, color = SecondaryText)
         }
         if (visible.isEmpty()) {
-            item {
-                EmptyLibraryCard(onAddMusic)
+            item { EmptyLibraryCard(onAddMusic) }
+        } else when (mode) {
+            LibraryMode.ALBUMS -> {
+                itemsIndexed(albums, key = { _, group -> "${group.first.first}|${group.first.second}" }) { _, group ->
+                    val first = group.second.first()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onPlay(first.index) }.padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverArt(first.value.name, Modifier.size(64.dp), 11.dp, first.value.artworkPath)
+                        Spacer(Modifier.width(13.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(group.first.first, style = MaterialTheme.typography.bodyLarge, color = MainText, fontWeight = FontWeight.SemiBold)
+                            Text(group.first.second.ifBlank { "Исполнитель неизвестен" }, style = MaterialTheme.typography.bodySmall, color = SecondaryText)
+                            Text("${group.second.size} треков · ${first.value.year}", style = MaterialTheme.typography.labelSmall, color = SecondaryText)
+                        }
+                    }
+                    Divider()
+                }
             }
-        } else {
-            itemsIndexed(visible, key = { _, indexed -> indexed.value.uri.toString() }) { _, indexed ->
-                TrackRow(
-                    track = indexed.value,
-                    index = indexed.index,
-                    isCurrent = indexed.index == currentIndex,
-                    isPlaying = isPlaying,
-                    isFavorite = favorites.contains(indexed.value.uri.toString()),
-                    onPlay = { onPlay(indexed.index) },
-                    onFavorite = { onFavorite(indexed.value) },
-                    onRemove = { onRemove(indexed.value) }
-                )
+            LibraryMode.ARTISTS -> {
+                itemsIndexed(artists, key = { _, group -> group.first }) { _, group ->
+                    val first = group.second.first()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onPlay(first.index) }.padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverArt(group.first, Modifier.size(58.dp), 29.dp, first.value.artworkPath)
+                        Spacer(Modifier.width(13.dp))
+                        Column {
+                            Text(group.first, style = MaterialTheme.typography.bodyLarge, color = MainText, fontWeight = FontWeight.SemiBold)
+                            Text("${group.second.size} треков в коллекции", style = MaterialTheme.typography.bodySmall, color = SecondaryText)
+                        }
+                    }
+                    Divider()
+                }
+            }
+            else -> {
+                itemsIndexed(visible, key = { _, indexed -> indexed.value.uri.toString() }) { _, indexed ->
+                    TrackRow(
+                        track = indexed.value,
+                        index = indexed.index,
+                        isCurrent = indexed.index == currentIndex,
+                        isPlaying = isPlaying,
+                        isFavorite = favorites.contains(indexed.value.uri.toString()),
+                        onPlay = { onPlay(indexed.index) },
+                        onFavorite = { onFavorite(indexed.value) },
+                        onRemove = { onRemove(indexed.value) }
+                    )
+                }
             }
         }
     }
@@ -816,7 +862,7 @@ private fun SearchScreen(
 ) {
     val results = tracks.withIndex().filter { indexed ->
         val track = indexed.value
-        query.isNotBlank() && listOf(track.name, track.artist, track.album, track.albumArtist, track.genre)
+        query.isNotBlank() && listOf(track.name, track.artist, track.album, track.albumArtist, track.genre, track.year)
             .any { it.contains(query.trim(), ignoreCase = true) }
     }
     LazyColumn(
@@ -957,7 +1003,7 @@ private fun TrackRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(modifier = Modifier.size(52.dp)) {
-            CoverArt(track.name, Modifier.fillMaxSize(), 9.dp)
+            CoverArt(track.name, Modifier.fillMaxSize(), 9.dp, track.artworkPath)
             if (isCurrent && isPlaying) {
                 Surface(
                     modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp),
