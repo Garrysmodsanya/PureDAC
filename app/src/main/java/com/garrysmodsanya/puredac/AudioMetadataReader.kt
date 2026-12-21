@@ -1,0 +1,178 @@
+package com.garrysmodsanya.puredac
+
+import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import java.io.File
+import java.security.MessageDigest
+
+internal data class AudioMetadata(
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val albumArtist: String = "",
+    val genre: String = "",
+    val year: String = "",
+    val trackNumber: String = "",
+    val discNumber: String = "",
+    val durationMs: Long = 0L,
+    val bitrate: Int = 0,
+    val sampleRate: Int = 0,
+    val channels: Int = 0,
+    val bitDepth: Int = 0,
+    val mimeType: String = "audio/flac",
+    val artworkPath: String? = null,
+    val hasEmbeddedTags: Boolean = false
+)
+
+/**
+ * Reads embedded tags, embedded front-cover artwork and technical stream
+ * information from a user-selected local file. This is called on Dispatchers.IO.
+ */
+internal object AudioMetadataReader {
+    fun read(context: Context, uri: Uri, fallbackName: String): AudioMetadata {
+        val fallbackTitle = fallbackName.substringBeforeLast('.', fallbackName).ifBlank { fallbackName }
+        var title = fallbackTitle
+        var artist = ""
+        var album = ""
+        var albumArtist = ""
+        var genre = ""
+        var year = ""
+        var trackNumber = ""
+        var discNumber = ""
+        var duration = 0L
+        var bitrate = 0
+        var artworkPath: String? = null
+        var mimeType = "audio/flac"
+        var hasTags = false
+
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            fun tag(key: Int): String = retriever.extractMetadata(key)?.trim().orEmpty()
+
+            title = tag(MediaMetadataRetriever.METADATA_KEY_TITLE).ifBlank { fallbackTitle }
+            artist = tag(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            album = tag(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            albumArtist = tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+            genre = tag(MediaMetadataRetriever.METADATA_KEY_GENRE)
+            year = tag(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                .ifBlank { tag(MediaMetadataRetriever.METADATA_KEY_DATE).take(4) }
+            trackNumber = tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+            discNumber = tag(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+            duration = tag(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull() ?: 0L
+            bitrate = tag(MediaMetadataRetriever.METADATA_KEY_BITRATE).toIntOrNull() ?: 0
+            mimeType = tag(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).ifBlank { mimeType }
+            hasTags = artist.isNotBlank() || album.isNotBlank() || title != fallbackTitle ||
+                genre.isNotBlank() || year.isNotBlank()
+
+            val picture = retriever.embeddedPicture
+            if (picture != null && picture.isNotEmpty()) {
+                artworkPath = saveArtwork(context, uri, picture)
+            }
+        } catch (_: Exception) {
+            // Unsupported containers/providers still remain playable as local files.
+        } finally {
+            runCatching { retriever.release() }
+        }
+
+        val flacInfo = readFlacStreamInfo(context, uri)
+        val extractorInfo = readExtractorInfo(context, uri)
+        return AudioMetadata(
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtist = albumArtist,
+            genre = genre,
+            year = year,
+            trackNumber = trackNumber,
+            discNumber = discNumber,
+            durationMs = duration,
+            bitrate = bitrate,
+            sampleRate = flacInfo.sampleRate.takeIf { it > 0 } ?: extractorInfo.sampleRate,
+            channels = flacInfo.channels.takeIf { it > 0 } ?: extractorInfo.channels,
+            bitDepth = flacInfo.bitDepth,
+            mimeType = extractorInfo.mimeType.ifBlank { mimeType },
+            artworkPath = artworkPath,
+            hasEmbeddedTags = hasTags
+        )
+    }
+
+    private data class StreamInfo(val sampleRate: Int = 0, val channels: Int = 0, val bitDepth: Int = 0)
+
+    /**
+     * FLAC STREAMINFO packs sample rate, channel count and bits per sample
+     * into the 64-bit field beginning at byte 18 of the FLAC stream.
+     */
+    private fun readFlacStreamInfo(context: Context, uri: Uri): StreamInfo {
+        return try {
+            val header = context.contentResolver.openInputStream(uri)?.use { input ->
+                val bytes = ByteArray(42)
+                var offset = 0
+                while (offset < bytes.size) {
+                    val count = input.read(bytes, offset, bytes.size - offset)
+                    if (count < 0) break
+                    offset += count
+                }
+                if (offset >= bytes.size && bytes[0] == 0x66.toByte() &&
+                    bytes[1] == 0x4C.toByte() && bytes[2] == 0x61.toByte() &&
+                    bytes[3] == 0x43.toByte() && (bytes[4].toInt() and 0x7F) == 0
+                ) bytes else null
+            } ?: return StreamInfo()
+
+            var packed = 0L
+            for (i in 18..25) packed = (packed shl 8) or (header[i].toLong() and 0xFFL)
+            StreamInfo(
+                sampleRate = ((packed ushr 44) and 0xFFFFF).toInt(),
+                channels = (((packed ushr 41) and 0x7) + 1).toInt(),
+                bitDepth = (((packed ushr 36) and 0x1F) + 1).toInt()
+            )
+        } catch (_: Exception) {
+            StreamInfo()
+        }
+    }
+
+    private data class ExtractorInfo(val sampleRate: Int = 0, val channels: Int = 0, val mimeType: String = "")
+
+    private fun readExtractorInfo(context: Context, uri: Uri): ExtractorInfo {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    ExtractorInfo(
+                        sampleRate = format.intOrZero(MediaFormat.KEY_SAMPLE_RATE),
+                        channels = format.intOrZero(MediaFormat.KEY_CHANNEL_COUNT),
+                        mimeType = mime
+                    )
+                } else null
+            }.firstOrNull() ?: ExtractorInfo()
+        } catch (_: Exception) {
+            ExtractorInfo()
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun MediaFormat.intOrZero(key: String): Int =
+        runCatching { if (containsKey(key)) getInteger(key) else 0 }.getOrDefault(0)
+
+    private fun saveArtwork(context: Context, uri: Uri, bytes: ByteArray): String? {
+        return try {
+            val directory = File(context.filesDir, "album-art").apply { mkdirs() }
+            val key = MessageDigest.getInstance("SHA-256")
+                .digest(uri.toString().toByteArray())
+                .take(12)
+                .joinToString("") { "%02x".format(it) }
+            val file = File(directory, "$key.jpg")
+            file.writeBytes(bytes)
+            file.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
