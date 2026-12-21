@@ -1344,6 +1344,153 @@ private fun NowPlayingScreen(
     }
 }
 
+@Composable
+private fun AudioDiagnosticsScreen(
+    usbInfo: UsbAudioInfo?,
+    currentTrack: AudioTrack?,
+    totalTracks: Int,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text("PUREDAC AUDIO", style = MaterialTheme.typography.labelSmall, color = Accent, fontWeight = FontWeight.Bold)
+            Text("Аудиосистема", style = MaterialTheme.typography.headlineLarge, color = MainText, fontWeight = FontWeight.Bold)
+            Text("Локальная диагностика аудиовыхода и музыкального файла.", style = MaterialTheme.typography.bodyMedium, color = SecondaryText)
+        }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Headphones, contentDescription = null, tint = Accent, modifier = Modifier.size(25.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("USB-аудиовыход", style = MaterialTheme.typography.titleMedium, color = MainText, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        if (usbInfo != null) "Устройство обнаружено" else "USB DAC не обнаружен",
+                        color = if (usbInfo != null) Color(0xFF247A42) else Accent,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    if (usbInfo != null) {
+                        Text(usbInfo.name, style = MaterialTheme.typography.bodyLarge, color = MainText)
+                        Text("ID устройства: ${usbInfo.id}", style = MaterialTheme.typography.bodySmall, color = SecondaryText)
+                        Divider()
+                        Text("Поддерживаемые частоты дискретизации", style = MaterialTheme.typography.labelLarge, color = MainText)
+                        Text(
+                            if (usbInfo.sampleRates.isEmpty()) "Android не предоставил список частот"
+                            else usbInfo.sampleRates.sorted().joinToString(" · ") { "${it / 1000.0} kHz" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SecondaryText
+                        )
+                        Text("Форматы PCM", style = MaterialTheme.typography.labelLarge, color = MainText)
+                        Text(
+                            if (usbInfo.encodings.isEmpty()) "Форматы не сообщены системой"
+                            else usbInfo.encodings.joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SecondaryText
+                        )
+                        Text(
+                            "Каналы: " + if (usbInfo.channelCounts.isEmpty()) "не сообщено"
+                            else usbInfo.channelCounts.sorted().joinToString(", "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SecondaryText
+                        )
+                    } else {
+                        Text(
+                            "Подключи Jade JA11 через USB-C. Android должен определить его как USB-аудиоустройство.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SecondaryText
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("ТЕКУЩИЙ ФАЙЛ", style = MaterialTheme.typography.labelSmall, color = Accent, fontWeight = FontWeight.Bold)
+                    Text(currentTrack?.name ?: "Воспроизведение не начато", style = MaterialTheme.typography.titleMedium, color = MainText, fontWeight = FontWeight.Bold)
+                    if (currentTrack != null) {
+                        if (currentTrack.artist.isNotBlank()) Text(currentTrack.artist, color = SecondaryText)
+                        val specs = buildList {
+                            if (currentTrack.sampleRate > 0) add("Частота: ${currentTrack.sampleRate} Hz")
+                            if (currentTrack.bitDepth > 0) add("Разрядность: ${currentTrack.bitDepth} bit")
+                            if (currentTrack.channels > 0) add("Каналы: ${currentTrack.channels}")
+                            if (currentTrack.bitrate > 0) add("Битрейт: ${currentTrack.bitrate / 1000} kbps")
+                            if (currentTrack.durationMs > 0) add("Длительность: ${formatTime(currentTrack.durationMs)}")
+                        }
+                        if (specs.isEmpty()) {
+                            Text("Технические параметры файла пока недоступны.", color = SecondaryText)
+                        } else {
+                            specs.forEach { Text(it, color = SecondaryText, style = MaterialTheme.typography.bodyMedium) }
+                        }
+                    }
+                    Divider()
+                    Text("Файлов в медиатеке: $totalTracks", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E7))
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("О СТАТУСЕ BIT-PERFECT", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9B5B18), fontWeight = FontWeight.Bold)
+                    Text(
+                        "Эта версия читает параметры исходного FLAC и возможности, объявленные USB-устройством. Она пока использует стандартный аудиотракт Android и не подтверждает эксклюзивный вывод или отсутствие ресэмплинга.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MainText
+                    )
+                    Text(
+                        "Для подтверждения bit-perfect нужно отдельно проверить фактическую частоту сигнала на Jade JA11 и исключить системную обработку на Honor X8b.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SecondaryText
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun getUsbAudioInfo(context: Context): UsbAudioInfo? {
+    val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val device = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+        it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+    } ?: return null
+
+    val encodings = device.encodings.orEmpty().mapNotNull { encoding ->
+        when (encoding) {
+            android.media.AudioFormat.ENCODING_PCM_8BIT -> "PCM 8-bit"
+            android.media.AudioFormat.ENCODING_PCM_16BIT -> "PCM 16-bit"
+            android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM 24-bit"
+            android.media.AudioFormat.ENCODING_PCM_32BIT -> "PCM 32-bit"
+            android.media.AudioFormat.ENCODING_PCM_FLOAT -> "PCM Float"
+            else -> null
+        }
+    }.distinct()
+
+    return UsbAudioInfo(
+        name = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB Audio Device",
+        id = device.id,
+        sampleRates = device.sampleRates.orEmpty().filter { it > 0 }.distinct(),
+        encodings = encodings,
+        channelCounts = device.channelCounts.orEmpty().filter { it > 0 }.distinct()
+    )
+}
+
 private fun loadLibrary(context: Context): List<AudioTrack> {
     val saved = context.getSharedPreferences("puredac_library", Context.MODE_PRIVATE)
         .getString("tracks", null) ?: return emptyList()
