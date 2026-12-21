@@ -1177,9 +1177,10 @@ private fun CoverArt(
             }
         }
     }
-    if (bitmap != null) {
+    val loadedBitmap = bitmap
+    if (loadedBitmap != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = loadedBitmap,
             contentDescription = "Обложка альбома",
             contentScale = ContentScale.Crop,
             modifier = modifier.clip(RoundedCornerShape(radius))
