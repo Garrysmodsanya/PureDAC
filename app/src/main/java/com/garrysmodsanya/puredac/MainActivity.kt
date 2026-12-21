@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -160,6 +161,7 @@ class MainActivity : ComponentActivity() {
 private data class AudioTrack(
     val uri: Uri,
     val name: String,
+    val permissionUri: Uri = uri,
     val artist: String = "",
     val album: String = "",
     val albumArtist: String = "",
@@ -346,6 +348,45 @@ fun PureDacScreen(contentResolver: ContentResolver) {
         mediaController.play()
     }
 
+    suspend fun importAudioUris(uris: List<Uri>, permissionUri: Uri? = null) {
+        uris.distinct().forEach { uri ->
+            if (tracks.none { it.uri == uri }) {
+                val fileName = withContext(Dispatchers.IO) {
+                    queryDisplayName(contentResolver, uri)
+                }
+                if (fileName.endsWith(".flac", ignoreCase = true)) {
+                    val metadata = withContext(Dispatchers.IO) {
+                        AudioMetadataReader.read(context, uri, fileName)
+                    }
+                    tracks.add(toAudioTrack(uri, metadata).copy(permissionUri = permissionUri ?: uri))
+                }
+            }
+        }
+        persistTracks()
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some providers do not offer persistable folder grants.
+            }
+            coroutineScope.launch {
+                val fileUris = withContext(Dispatchers.IO) {
+                    val root = DocumentFile.fromTreeUri(context, treeUri)
+                    root?.let { collectFlacDocumentUris(it) } ?: emptyList()
+                }
+                importAudioUris(fileUris, permissionUri = treeUri)
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -359,17 +400,8 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                 } catch (_: SecurityException) {
                     // Temporary access remains valid for the current process.
                 }
-                if (tracks.none { it.uri == uri }) {
-                    val fileName = queryDisplayName(contentResolver, uri)
-                    if (fileName.endsWith(".flac", ignoreCase = true)) {
-                        val metadata = withContext(Dispatchers.IO) {
-                            AudioMetadataReader.read(context, uri, fileName)
-                        }
-                        tracks.add(toAudioTrack(uri, metadata))
-                    }
-                }
             }
-            persistTracks()
+            importAudioUris(uris)
         }
     }
 
@@ -1506,6 +1538,26 @@ private fun getUsbAudioInfo(context: Context): UsbAudioInfo? {
     )
 }
 
+private fun collectFlacDocumentUris(root: DocumentFile): List<Uri> {
+    val result = mutableListOf<Uri>()
+    val pending = ArrayDeque<DocumentFile>()
+    pending.add(root)
+    while (pending.isNotEmpty()) {
+        val document = pending.removeLast()
+        if (document.isDirectory) {
+            document.listFiles().forEach { child ->
+                if (child.isDirectory) pending.add(child)
+                else if (child.isFile && child.name?.endsWith(".flac", ignoreCase = true) == true) {
+                    result.add(child.uri)
+                }
+            }
+        } else if (document.isFile && document.name?.endsWith(".flac", ignoreCase = true) == true) {
+            result.add(document.uri)
+        }
+    }
+    return result.distinct()
+}
+
 private fun loadLibrary(context: Context): List<AudioTrack> {
     val saved = context.getSharedPreferences("puredac_library", Context.MODE_PRIVATE)
         .getString("tracks", null) ?: return emptyList()
@@ -1519,12 +1571,14 @@ private fun loadLibrary(context: Context): List<AudioTrack> {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
                 val uriString = item.getString("uri")
+                val permissionUri = item.optString("permissionUri", uriString)
                 val name = item.getString("name")
-                if (uriString in readableUris) {
+                if (permissionUri in readableUris) {
                     add(
                         AudioTrack(
                             uri = Uri.parse(uriString),
                             name = name,
+                            permissionUri = Uri.parse(item.optString("permissionUri", uriString)),
                             artist = item.optString("artist"),
                             album = item.optString("album"),
                             albumArtist = item.optString("albumArtist"),
@@ -1554,6 +1608,7 @@ private fun saveLibrary(context: Context, tracks: List<AudioTrack>) {
         array.put(
             JSONObject()
                 .put("uri", track.uri.toString())
+                .put("permissionUri", track.permissionUri.toString())
                 .put("name", track.name)
                 .put("artist", track.artist)
                 .put("album", track.album)
