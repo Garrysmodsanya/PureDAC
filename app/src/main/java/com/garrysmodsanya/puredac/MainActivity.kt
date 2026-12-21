@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -527,6 +528,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     onAddMusic = {
                         picker.launch(arrayOf("audio/flac", "audio/*", "application/octet-stream"))
                     },
+                    onAddFolder = { folderPicker.launch(null) },
                     onOpenLibrary = { selectedTab = MainTab.LIBRARY; libraryMode = LibraryMode.TRACKS },
                     onOpenFavorites = { selectedTab = MainTab.LIBRARY; libraryMode = LibraryMode.FAVORITES },
                     onPlay = { playTrack(it) },
@@ -544,6 +546,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     onAddMusic = {
                         picker.launch(arrayOf("audio/flac", "audio/*", "application/octet-stream"))
                     },
+                    onAddFolder = { folderPicker.launch(null) },
                     onPlay = { playTrack(it) },
                     onFavorite = { toggleFavorite(it) },
                     currentIndex = currentIndex,
@@ -598,6 +601,7 @@ private fun HomeScreen(
     favorites: List<String>,
     isUsbConnected: Boolean,
     onAddMusic: () -> Unit,
+    onAddFolder: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenFavorites: () -> Unit,
     onPlay: (Int) -> Unit,
@@ -678,15 +682,29 @@ private fun HomeScreen(
                     )
                 }
             }
-            Button(
-                onClick = onAddMusic,
+            Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Добавить музыку")
+                Button(
+                    onClick = onAddMusic,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Файлы")
+                }
+                OutlinedButton(
+                    onClick = onAddFolder,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Папка")
+                }
             }
         }
 
@@ -781,6 +799,7 @@ private fun LibraryScreen(
     mode: LibraryMode,
     onModeChange: (LibraryMode) -> Unit,
     onAddMusic: () -> Unit,
+    onAddFolder: () -> Unit,
     onPlay: (Int) -> Unit,
     onFavorite: (AudioTrack) -> Unit,
     currentIndex: Int,
@@ -814,8 +833,13 @@ private fun LibraryScreen(
                     Text("ТВОЯ КОЛЛЕКЦИЯ", style = MaterialTheme.typography.labelSmall, color = Accent, fontWeight = FontWeight.Bold)
                     Text("Медиатека", style = MaterialTheme.typography.headlineLarge, color = MainText, fontWeight = FontWeight.Bold)
                 }
-                IconButton(onClick = onAddMusic) {
-                    Icon(Icons.Filled.Add, contentDescription = "Добавить музыку", tint = Accent, modifier = Modifier.size(28.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onAddFolder) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = "Добавить папку", tint = Accent, modifier = Modifier.size(24.dp))
+                    }
+                    IconButton(onClick = onAddMusic) {
+                        Icon(Icons.Filled.Add, contentDescription = "Добавить музыку", tint = Accent, modifier = Modifier.size(28.dp))
+                    }
                 }
             }
         }
