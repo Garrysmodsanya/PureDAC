@@ -1,12 +1,15 @@
 package com.garrysmodsanya.puredac
 
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
 /**
- * Owns the audio player independently from the Activity so playback can
- * continue while the user leaves the app or locks the screen.
+ * Owns ExoPlayer and the Android media session outside the Activity lifecycle.
+ * Audio focus, noisy-route handling and a local playback wake lock are enabled
+ * so playback behaves correctly when headphones are unplugged or the screen locks.
  */
 class PureDacPlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
@@ -15,7 +18,17 @@ class PureDacPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val exoPlayer = ExoPlayer.Builder(this).build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val exoPlayer = ExoPlayer.Builder(this).build().apply {
+            setAudioAttributes(audioAttributes, true)
+            setHandleAudioBecomingNoisy(true)
+            setWakeMode(C.WAKE_MODE_LOCAL)
+        }
+
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
     }
