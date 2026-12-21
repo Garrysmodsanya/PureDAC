@@ -27,6 +27,37 @@ internal data class AudioMetadata(
     val hasEmbeddedTags: Boolean = false
 )
 
+internal data class FlacStreamInfo(
+    val sampleRate: Int,
+    val channels: Int,
+    val bitDepth: Int
+)
+
+/** Small pure parser for the fixed 34-byte FLAC STREAMINFO metadata block. */
+internal object FlacStreamInfoParser {
+    fun parse(header: ByteArray): FlacStreamInfo? {
+        if (header.size < 42) return null
+        if (header[0] != 0x66.toByte() || header[1] != 0x4C.toByte() ||
+            header[2] != 0x61.toByte() || header[3] != 0x43.toByte()
+        ) return null
+        if ((header[4].toInt() and 0x7F) != 0) return null
+
+        val blockLength = ((header[5].toInt() and 0xFF) shl 16) or
+            ((header[6].toInt() and 0xFF) shl 8) or
+            (header[7].toInt() and 0xFF)
+        if (blockLength != 34) return null
+
+        var packed = 0L
+        for (index in 18..25) packed = (packed shl 8) or (header[index].toLong() and 0xFFL)
+        val sampleRate = ((packed ushr 44) and 0xFFFFF).toInt()
+        val channels = (((packed ushr 41) and 0x7) + 1).toInt()
+        val bitDepth = (((packed ushr 36) and 0x1F) + 1).toInt()
+
+        if (sampleRate !in 1..655350 || channels !in 1..8 || bitDepth !in 4..32) return null
+        return FlacStreamInfo(sampleRate, channels, bitDepth)
+    }
+}
+
 /**
  * Reads embedded tags, embedded front-cover artwork and technical stream
  * information from a user-selected local file. This is called on Dispatchers.IO.
@@ -100,13 +131,7 @@ internal object AudioMetadataReader {
         )
     }
 
-    private data class StreamInfo(val sampleRate: Int = 0, val channels: Int = 0, val bitDepth: Int = 0)
-
-    /**
-     * FLAC STREAMINFO packs sample rate, channel count and bits per sample
-     * into the 64-bit field beginning at byte 18 of the FLAC stream.
-     */
-    private fun readFlacStreamInfo(context: Context, uri: Uri): StreamInfo {
+    private fun readFlacStreamInfo(context: Context, uri: Uri): FlacStreamInfo {
         return try {
             val header = context.contentResolver.openInputStream(uri)?.use { input ->
                 val bytes = ByteArray(42)
@@ -116,21 +141,11 @@ internal object AudioMetadataReader {
                     if (count < 0) break
                     offset += count
                 }
-                if (offset >= bytes.size && bytes[0] == 0x66.toByte() &&
-                    bytes[1] == 0x4C.toByte() && bytes[2] == 0x61.toByte() &&
-                    bytes[3] == 0x43.toByte() && (bytes[4].toInt() and 0x7F) == 0
-                ) bytes else null
-            } ?: return StreamInfo()
-
-            var packed = 0L
-            for (i in 18..25) packed = (packed shl 8) or (header[i].toLong() and 0xFFL)
-            StreamInfo(
-                sampleRate = ((packed ushr 44) and 0xFFFFF).toInt(),
-                channels = (((packed ushr 41) and 0x7) + 1).toInt(),
-                bitDepth = (((packed ushr 36) and 0x1F) + 1).toInt()
-            )
+                if (offset >= bytes.size) bytes else null
+            } ?: return FlacStreamInfo(0, 0, 0)
+            FlacStreamInfoParser.parse(header) ?: FlacStreamInfo(0, 0, 0)
         } catch (_: Exception) {
-            StreamInfo()
+            FlacStreamInfo(0, 0, 0)
         }
     }
 
