@@ -177,6 +177,26 @@ private data class AudioTrack(
     val metadataScanned: Boolean = false
 )
 
+private fun toAudioTrack(uri: Uri, metadata: AudioMetadata) = AudioTrack(
+    uri = uri,
+    name = metadata.title,
+    artist = metadata.artist,
+    album = metadata.album,
+    albumArtist = metadata.albumArtist,
+    genre = metadata.genre,
+    year = metadata.year,
+    trackNumber = metadata.trackNumber,
+    discNumber = metadata.discNumber,
+    durationMs = metadata.durationMs,
+    bitrate = metadata.bitrate,
+    sampleRate = metadata.sampleRate,
+    channels = metadata.channels,
+    bitDepth = metadata.bitDepth,
+    mimeType = metadata.mimeType,
+    artworkPath = metadata.artworkPath,
+    metadataScanned = true
+)
+
 private enum class MainTab { LISTEN, LIBRARY, SEARCH, AUDIO }
 private enum class LibraryMode { TRACKS, ALBUMS, ARTISTS, FAVORITES }
 private data class UsbAudioInfo(val name: String, val id: Int, val sampleRates: List<Int>, val encodings: List<String>, val channelCounts: List<Int>)
@@ -345,32 +365,27 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                         val metadata = withContext(Dispatchers.IO) {
                             AudioMetadataReader.read(context, uri, fileName)
                         }
-                        tracks.add(
-                            AudioTrack(
-                                uri = uri,
-                                name = metadata.title,
-                                artist = metadata.artist,
-                                album = metadata.album,
-                                albumArtist = metadata.albumArtist,
-                                genre = metadata.genre,
-                                year = metadata.year,
-                                trackNumber = metadata.trackNumber,
-                                discNumber = metadata.discNumber,
-                                durationMs = metadata.durationMs,
-                                bitrate = metadata.bitrate,
-                                sampleRate = metadata.sampleRate,
-                                channels = metadata.channels,
-                                bitDepth = metadata.bitDepth,
-                                mimeType = metadata.mimeType,
-                                artworkPath = metadata.artworkPath,
-                                metadataScanned = true
-                            )
-                        )
+                        tracks.add(toAudioTrack(uri, metadata))
                     }
                 }
             }
             persistTracks()
         }
+    }
+
+    // One-time migration: enrich libraries created by earlier PureDAC versions
+    // without asking the user to select files again.
+    LaunchedEffect(Unit) {
+        val pending = tracks.filter { !it.metadataScanned }
+        pending.forEach { oldTrack ->
+            val metadata = withContext(Dispatchers.IO) {
+                val fileName = queryDisplayName(contentResolver, oldTrack.uri)
+                AudioMetadataReader.read(context, oldTrack.uri, fileName)
+            }
+            val index = tracks.indexOfFirst { it.uri == oldTrack.uri }
+            if (index >= 0) tracks[index] = toAudioTrack(oldTrack.uri, metadata)
+        }
+        if (pending.isNotEmpty()) saveLibrary(context, tracks)
     }
 
     if (showNowPlaying) {
