@@ -106,8 +106,8 @@ internal object UsbBitPerfectController {
             }
 
             val current = manager.getPreferredMixerAttributes(mediaAttributes, device)
-            val confirmed = current?.mixerBehavior ==
-                android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+            val confirmed = current != null &&
+                current.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
                 current.format.sampleRate == sampleRate &&
                 current.format.encoding == AudioFormat.ENCODING_PCM_16BIT &&
                 current.format.channelCount == channels
