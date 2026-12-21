@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -16,6 +17,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -82,11 +84,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -101,7 +106,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -147,7 +155,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class AudioTrack(val uri: Uri, val name: String)
+private data class AudioTrack(
+    val uri: Uri,
+    val name: String,
+    val artist: String = "",
+    val album: String = "",
+    val albumArtist: String = "",
+    val genre: String = "",
+    val year: String = "",
+    val trackNumber: String = "",
+    val discNumber: String = "",
+    val durationMs: Long = 0L,
+    val bitrate: Int = 0,
+    val sampleRate: Int = 0,
+    val channels: Int = 0,
+    val bitDepth: Int = 0,
+    val mimeType: String = "audio/flac",
+    val artworkPath: String? = null,
+    val metadataScanned: Boolean = false
+)
 
 private enum class MainTab { LISTEN, LIBRARY, SEARCH }
 
@@ -155,6 +181,7 @@ private enum class MainTab { LISTEN, LIBRARY, SEARCH }
 @Composable
 fun PureDacScreen(contentResolver: ContentResolver) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val tracks = remember {
         mutableStateListOf<AudioTrack>().apply { addAll(loadLibrary(context)) }
     }
@@ -292,23 +319,48 @@ fun PureDacScreen(contentResolver: ContentResolver) {
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        uris.forEach { uri ->
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Some document providers grant only temporary access.
+        coroutineScope.launch {
+            uris.distinct().forEach { uri ->
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: SecurityException) {
+                    // Temporary access remains valid for the current process.
+                }
+                if (tracks.none { it.uri == uri }) {
+                    val fileName = queryDisplayName(contentResolver, uri)
+                    if (fileName.endsWith(".flac", ignoreCase = true)) {
+                        val metadata = withContext(Dispatchers.IO) {
+                            AudioMetadataReader.read(context, uri, fileName)
+                        }
+                        tracks.add(
+                            AudioTrack(
+                                uri = uri,
+                                name = metadata.title,
+                                artist = metadata.artist,
+                                album = metadata.album,
+                                albumArtist = metadata.albumArtist,
+                                genre = metadata.genre,
+                                year = metadata.year,
+                                trackNumber = metadata.trackNumber,
+                                discNumber = metadata.discNumber,
+                                durationMs = metadata.durationMs,
+                                bitrate = metadata.bitrate,
+                                sampleRate = metadata.sampleRate,
+                                channels = metadata.channels,
+                                bitDepth = metadata.bitDepth,
+                                mimeType = metadata.mimeType,
+                                artworkPath = metadata.artworkPath,
+                                metadataScanned = true
+                            )
+                        )
+                    }
+                }
             }
-            val name = queryDisplayName(contentResolver, uri)
-            if (name.endsWith(".flac", ignoreCase = true) &&
-                tracks.none { it.uri == uri }
-            ) {
-                tracks.add(AudioTrack(uri, name))
-            }
+            persistTracks()
         }
-        persistTracks()
     }
 
     if (showNowPlaying) {
@@ -596,7 +648,7 @@ private fun HomeScreen(
                         val originalIndex = tracks.indexOf(track)
                         Column(modifier = Modifier.width(142.dp)) {
                             Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clickable { onPlay(originalIndex) }) {
-                                CoverArt(track.name, Modifier.fillMaxSize(), 18.dp)
+                                CoverArt(track.name, Modifier.fillMaxSize(), 18.dp, track.artworkPath)
                                 if (originalIndex == currentIndex && isPlaying) {
                                     Surface(
                                         color = Accent,
@@ -609,7 +661,12 @@ private fun HomeScreen(
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(track.name, style = MaterialTheme.typography.bodyMedium, color = MainText, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                            Text("Локальный файл · FLAC", style = MaterialTheme.typography.bodySmall, color = SecondaryText, maxLines = 1)
+                            Text(
+                                track.artist.ifBlank { "Локальный файл · FLAC" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SecondaryText,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -896,7 +953,7 @@ private fun TrackRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                if (isCurrent && isPlaying) "Сейчас играет" else "Локальный файл · FLAC",
+                if (isCurrent && isPlaying) "Сейчас играет" else track.artist.ifBlank { "Локальный файл · FLAC" },
                 style = MaterialTheme.typography.bodySmall,
                 color = SecondaryText,
                 maxLines = 1
@@ -919,37 +976,56 @@ private fun TrackRow(
 }
 
 @Composable
-private fun CoverArt(name: String, modifier: Modifier = Modifier, radius: androidx.compose.ui.unit.Dp = 14.dp) {
-    val colors = palettes[(name.hashCode() and 0x7fffffff) % palettes.size]
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(radius))
-            .background(Brush.linearGradient(colors))
-    ) {
+private fun CoverArt(
+    name: String,
+    modifier: Modifier = Modifier,
+    radius: androidx.compose.ui.unit.Dp = 14.dp,
+    artworkPath: String? = null
+) {
+    val bitmap = remember(artworkPath) {
+        artworkPath?.let { path ->
+            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = "Обложка альбома",
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(radius))
+        )
+    } else {
+        val colors = palettes[(name.hashCode() and 0x7fffffff) % palettes.size]
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
-                        radius = 220f
+            modifier = modifier
+                .clip(RoundedCornerShape(radius))
+                .background(Brush.linearGradient(colors))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
+                            radius = 220f
+                        )
                     )
-                )
-        )
-        Icon(
-            Icons.Filled.MusicNote,
-            contentDescription = "Обложка",
-            tint = Color.White.copy(alpha = 0.86f),
-            modifier = Modifier.align(Alignment.Center).size(30.dp)
-        )
-        Text(
-            "PUREDAC",
-            modifier = Modifier.align(Alignment.BottomStart).padding(7.dp),
-            color = Color.White.copy(alpha = 0.72f),
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 7.sp,
-            fontWeight = FontWeight.Bold
-        )
+            )
+            Icon(
+                Icons.Filled.MusicNote,
+                contentDescription = "Обложка",
+                tint = Color.White.copy(alpha = 0.86f),
+                modifier = Modifier.align(Alignment.Center).size(30.dp)
+            )
+            Text(
+                "PUREDAC",
+                modifier = Modifier.align(Alignment.BottomStart).padding(7.dp),
+                color = Color.White.copy(alpha = 0.72f),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 7.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 
@@ -1000,11 +1076,15 @@ private fun MiniPlayer(
             .padding(start = 9.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CoverArt(track.name, Modifier.size(42.dp), 7.dp)
+        CoverArt(track.name, Modifier.size(42.dp), 7.dp, track.artworkPath)
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(track.name, style = MaterialTheme.typography.bodyMedium, color = MainText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Локальное воспроизведение", style = MaterialTheme.typography.bodySmall, color = SecondaryText)
+            Text(
+                track.artist.ifBlank { "Локальное воспроизведение" },
+                style = MaterialTheme.typography.bodySmall,
+                color = SecondaryText
+            )
         }
         IconButton(onClick = onTogglePlay) {
             Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (isPlaying) "Пауза" else "Воспроизвести", tint = MainText, modifier = Modifier.size(25.dp))
@@ -1073,7 +1153,8 @@ private fun NowPlayingScreen(
             CoverArt(
                 track?.name ?: "PureDAC",
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp).aspectRatio(1f),
-                24.dp
+                24.dp,
+                track?.artworkPath
             )
 
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1096,6 +1177,20 @@ private fun NowPlayingScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (playbackError != null) Accent else SecondaryText
                 )
+                if (track?.artist.orEmpty().isNotBlank()) {
+                    Text(track?.artist.orEmpty(), style = MaterialTheme.typography.titleMedium, color = SecondaryText)
+                }
+                val formatDetails = track?.let {
+                    buildList {
+                        if (it.sampleRate > 0) add("${it.sampleRate / 1000.0} kHz")
+                        if (it.bitDepth > 0) add("${it.bitDepth}-bit")
+                        if (it.channels > 0) add(if (it.channels == 1) "Mono" else if (it.channels == 2) "Stereo" else "${it.channels} ch")
+                        if (it.bitrate > 0) add("${it.bitrate / 1000} kbps")
+                    }.joinToString(" · ")
+                }.orEmpty()
+                if (formatDetails.isNotBlank()) {
+                    Text(formatDetails, style = MaterialTheme.typography.labelMedium, color = SecondaryText)
+                }
                 Spacer(Modifier.height(13.dp))
                 Slider(
                     value = shownPosition.coerceIn(0f, safeDuration),
@@ -1191,7 +1286,29 @@ private fun loadLibrary(context: Context): List<AudioTrack> {
                 val item = array.getJSONObject(i)
                 val uriString = item.getString("uri")
                 val name = item.getString("name")
-                if (uriString in readableUris) add(AudioTrack(Uri.parse(uriString), name))
+                if (uriString in readableUris) {
+                    add(
+                        AudioTrack(
+                            uri = Uri.parse(uriString),
+                            name = name,
+                            artist = item.optString("artist"),
+                            album = item.optString("album"),
+                            albumArtist = item.optString("albumArtist"),
+                            genre = item.optString("genre"),
+                            year = item.optString("year"),
+                            trackNumber = item.optString("trackNumber"),
+                            discNumber = item.optString("discNumber"),
+                            durationMs = item.optLong("durationMs", 0L),
+                            bitrate = item.optInt("bitrate", 0),
+                            sampleRate = item.optInt("sampleRate", 0),
+                            channels = item.optInt("channels", 0),
+                            bitDepth = item.optInt("bitDepth", 0),
+                            mimeType = item.optString("mimeType", "audio/flac"),
+                            artworkPath = item.optString("artworkPath").takeIf { it.isNotBlank() },
+                            metadataScanned = item.optBoolean("metadataScanned", false)
+                        )
+                    )
+                }
             }
         }
     }.getOrDefault(emptyList())
@@ -1204,6 +1321,21 @@ private fun saveLibrary(context: Context, tracks: List<AudioTrack>) {
             JSONObject()
                 .put("uri", track.uri.toString())
                 .put("name", track.name)
+                .put("artist", track.artist)
+                .put("album", track.album)
+                .put("albumArtist", track.albumArtist)
+                .put("genre", track.genre)
+                .put("year", track.year)
+                .put("trackNumber", track.trackNumber)
+                .put("discNumber", track.discNumber)
+                .put("durationMs", track.durationMs)
+                .put("bitrate", track.bitrate)
+                .put("sampleRate", track.sampleRate)
+                .put("channels", track.channels)
+                .put("bitDepth", track.bitDepth)
+                .put("mimeType", track.mimeType)
+                .put("artworkPath", track.artworkPath ?: "")
+                .put("metadataScanned", track.metadataScanned)
         )
     }
     context.getSharedPreferences("puredac_library", Context.MODE_PRIVATE)
