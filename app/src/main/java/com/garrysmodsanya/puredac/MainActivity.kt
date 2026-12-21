@@ -375,7 +375,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                 val fileName = withContext(Dispatchers.IO) {
                     queryDisplayName(contentResolver, uri)
                 }
-                if (fileName.endsWith(".flac", ignoreCase = true)) {
+                if (isSupportedMedia3Format(fileName)) {
                     val metadata = withContext(Dispatchers.IO) {
                         AudioMetadataReader.read(context, uri, fileName)
                     }
@@ -401,7 +401,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
             coroutineScope.launch {
                 val fileUris = withContext(Dispatchers.IO) {
                     val root = DocumentFile.fromTreeUri(context, treeUri)
-                    root?.let { collectFlacDocumentUris(it) } ?: emptyList()
+                    root?.let { collectSupportedAudioDocumentUris(it) } ?: emptyList()
                 }
                 importAudioUris(fileUris, permissionUri = treeUri)
             }
@@ -549,7 +549,7 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     favorites = favorites,
                     isUsbConnected = usbOutputDetected,
                     onAddMusic = {
-                        picker.launch(arrayOf("audio/flac", "audio/*", "application/octet-stream"))
+                        picker.launch(arrayOf("audio/*", "application/octet-stream"))
                     },
                     onAddFolder = { folderPicker.launch(null) },
                     onOpenLibrary = { selectedTab = MainTab.LIBRARY; libraryMode = LibraryMode.TRACKS },
@@ -1701,7 +1701,13 @@ private fun buildMediaItems(tracks: List<AudioTrack>): List<MediaItem> =
             .build()
     }
 
-private fun collectFlacDocumentUris(root: DocumentFile): List<Uri> {
+/** Formats enabled in the current Media3 playback path. Other lossless codecs require the planned decoder layer. */
+private fun isSupportedMedia3Format(fileName: String): Boolean {
+    val extension = fileName.substringAfterLast('.', "").lowercase()
+    return extension in setOf("flac", "wav", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus")
+}
+
+private fun collectSupportedAudioDocumentUris(root: DocumentFile): List<Uri> {
     val result = mutableListOf<Uri>()
     val pending = ArrayDeque<DocumentFile>()
     pending.add(root)
@@ -1710,11 +1716,11 @@ private fun collectFlacDocumentUris(root: DocumentFile): List<Uri> {
         if (document.isDirectory) {
             document.listFiles().forEach { child ->
                 if (child.isDirectory) pending.add(child)
-                else if (child.isFile && child.name?.endsWith(".flac", ignoreCase = true) == true) {
+                else if (child.isFile && child.name?.let(::isSupportedMedia3Format) == true) {
                     result.add(child.uri)
                 }
             }
-        } else if (document.isFile && document.name?.endsWith(".flac", ignoreCase = true) == true) {
+        } else if (document.isFile && document.name?.let(::isSupportedMedia3Format) == true) {
             result.add(document.uri)
         }
     }
