@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -175,7 +177,9 @@ private data class AudioTrack(
     val metadataScanned: Boolean = false
 )
 
-private enum class MainTab { LISTEN, LIBRARY, SEARCH }
+private enum class MainTab { LISTEN, LIBRARY, SEARCH, AUDIO }
+private enum class LibraryMode { TRACKS, ALBUMS, ARTISTS, FAVORITES }
+private data class UsbAudioInfo(val name: String, val id: Int, val sampleRates: List<Int>, val encodings: List<String>, val channelCounts: List<Int>)
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -202,7 +206,8 @@ fun PureDacScreen(contentResolver: ContentResolver) {
     var usbOutputDetected by remember { mutableStateOf(hasUsbAudioOutput(context)) }
     var selectedTab by remember { mutableStateOf(MainTab.LISTEN) }
     var showNowPlaying by remember { mutableStateOf(false) }
-    var favoritesOnly by remember { mutableStateOf(false) }
+    var libraryMode by remember { mutableStateOf(LibraryMode.TRACKS) }
+    var usbAudioInfo by remember { mutableStateOf(getUsbAudioInfo(context)) }
 
     val sessionToken = remember(context) {
         SessionToken(context, ComponentName(context, PureDacPlaybackService::class.java))
@@ -276,11 +281,13 @@ fun PureDacScreen(contentResolver: ContentResolver) {
     DisposableEffect(audioManager) {
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                usbOutputDetected = hasUsbAudioOutput(context)
+                usbAudioInfo = getUsbAudioInfo(context)
+                usbOutputDetected = usbAudioInfo != null
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-                usbOutputDetected = hasUsbAudioOutput(context)
+                usbAudioInfo = getUsbAudioInfo(context)
+                usbOutputDetected = usbAudioInfo != null
             }
         }
         audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
@@ -302,13 +309,16 @@ fun PureDacScreen(contentResolver: ContentResolver) {
         currentIndex = index
         playbackError = null
         val queue = tracks.map { track ->
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(track.name)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album)
+            track.artworkPath?.let { path ->
+                metadataBuilder.setArtworkUri(Uri.fromFile(java.io.File(path)))
+            }
             MediaItem.Builder()
                 .setUri(track.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.name)
-                        .build()
-                )
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
         }
         mediaController.setMediaItems(queue, index, 0L)
@@ -451,6 +461,13 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                             label = { Text("Поиск") },
                             colors = navColors()
                         )
+                        NavigationBarItem(
+                            selected = selectedTab == MainTab.AUDIO,
+                            onClick = { selectedTab = MainTab.AUDIO },
+                            icon = { Icon(Icons.Filled.Headphones, contentDescription = "Аудио") },
+                            label = { Text("Аудио") },
+                            colors = navColors()
+                        )
                     }
                 }
             }
@@ -475,8 +492,8 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                 MainTab.LIBRARY -> LibraryScreen(
                     tracks = tracks,
                     favorites = favorites,
-                    favoritesOnly = favoritesOnly,
-                    onFavoritesOnlyChange = { favoritesOnly = it },
+                    mode = libraryMode,
+                    onModeChange = { libraryMode = it },
                     onAddMusic = {
                         picker.launch(arrayOf("audio/flac", "audio/*", "application/octet-stream"))
                     },
@@ -505,6 +522,13 @@ fun PureDacScreen(contentResolver: ContentResolver) {
                     onFavorite = { toggleFavorite(it) },
                     currentIndex = currentIndex,
                     isPlaying = isPlaying,
+                    modifier = Modifier.padding(innerPadding)
+                )
+
+                MainTab.AUDIO -> AudioDiagnosticsScreen(
+                    usbInfo = usbAudioInfo,
+                    currentTrack = tracks.getOrNull(currentIndex),
+                    totalTracks = tracks.size,
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -790,8 +814,10 @@ private fun SearchScreen(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val results = tracks.withIndex().filter {
-        query.isNotBlank() && it.value.name.contains(query.trim(), ignoreCase = true)
+    val results = tracks.withIndex().filter { indexed ->
+        val track = indexed.value
+        query.isNotBlank() && listOf(track.name, track.artist, track.album, track.albumArtist, track.genre)
+            .any { it.contains(query.trim(), ignoreCase = true) }
     }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -824,7 +850,7 @@ private fun SearchScreen(
             item {
                 Text("ПОИСК ПО ЛОКАЛЬНЫМ ФАЙЛАМ", style = MaterialTheme.typography.labelMedium, color = SecondaryText, fontWeight = FontWeight.Bold)
                 Text(
-                    "Поиск работает только по названиям файлов. Музыка остаётся на устройстве.",
+                    "Поиск учитывает названия треков, исполнителей, альбомов и жанры. Всё работает локально.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SecondaryText
                 )
