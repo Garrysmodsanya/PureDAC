@@ -204,6 +204,7 @@ private fun toAudioTrack(uri: Uri, metadata: AudioMetadata) = AudioTrack(
 
 private enum class MainTab { LISTEN, LIBRARY, SEARCH, AUDIO }
 private enum class LibraryMode { TRACKS, ALBUMS, ARTISTS, FAVORITES }
+private enum class TrackSort { ADDED, TITLE, ARTIST, ALBUM }
 private data class UsbAudioInfo(val name: String, val id: Int, val sampleRates: List<Int>, val encodings: List<String>, val channelCounts: List<Int>)
 
 @OptIn(UnstableApi::class)
@@ -816,8 +817,15 @@ private fun LibraryScreen(
     onRemove: (AudioTrack) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var sortMode by remember { mutableStateOf(TrackSort.ADDED) }
     val visible = tracks.withIndex().filter {
         mode != LibraryMode.FAVORITES || favorites.contains(it.value.uri.toString())
+    }
+    val sortedTracks = when (sortMode) {
+        TrackSort.ADDED -> visible
+        TrackSort.TITLE -> visible.sortedBy { it.value.name.lowercase() }
+        TrackSort.ARTIST -> visible.sortedBy { it.value.artist.ifBlank { it.value.albumArtist }.lowercase() }
+        TrackSort.ALBUM -> visible.sortedBy { it.value.album.lowercase() }
     }
     val albums = visible.groupBy {
         val track = it.value
@@ -911,7 +919,18 @@ private fun LibraryScreen(
                 }
             }
             else -> {
-                itemsIndexed(visible, key = { _, indexed -> indexed.value.uri.toString() }) { _, indexed ->
+                item {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterPill("Добавлено", selected = sortMode == TrackSort.ADDED) { sortMode = TrackSort.ADDED }
+                        FilterPill("Название", selected = sortMode == TrackSort.TITLE) { sortMode = TrackSort.TITLE }
+                        FilterPill("Исполнитель", selected = sortMode == TrackSort.ARTIST) { sortMode = TrackSort.ARTIST }
+                        FilterPill("Альбом", selected = sortMode == TrackSort.ALBUM) { sortMode = TrackSort.ALBUM }
+                    }
+                }
+                itemsIndexed(sortedTracks, key = { _, indexed -> indexed.value.uri.toString() }) { _, indexed ->
                     TrackRow(
                         track = indexed.value,
                         index = indexed.index,
