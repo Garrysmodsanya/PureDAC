@@ -1,0 +1,183 @@
+name: Build PUREDAC Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: puredac-android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: "21"
+  COMPILE_SDK_PACKAGE: "platforms;android-36"
+  BUILD_TOOLS_PACKAGE: "build-tools;36.0.0"
+
+jobs:
+  build-android:
+    name: Unit tests & Debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate or extract Android project
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "android/gradlew" ]; then
+            PROJECT_DIR="android"
+          elif [ -f "gradlew" ]; then
+            PROJECT_DIR="."
+          elif [ -f "PUREDAC-android.zip" ]; then
+            echo "Found PUREDAC-android.zip вЂ” extracting for cloud build..."
+            rm -rf puredac-extracted
+            mkdir -p puredac-extracted
+            unzip -q "PUREDAC-android.zip" -d puredac-extracted
+            if [ -f "puredac-extracted/android/gradlew" ]; then
+              PROJECT_DIR="puredac-extracted/android"
+            elif [ -f "puredac-extracted/gradlew" ]; then
+              PROJECT_DIR="puredac-extracted"
+            else
+              echo "ERROR: gradlew not found inside PUREDAC-android.zip." >&2
+              exit 1
+            fi
+          else
+            echo "ERROR: Could not find android/gradlew, ./gradlew, or PUREDAC-android.zip." >&2
+            echo "Upload either the extracted /android folder or PUREDAC-android.zip to the repository root." >&2
+            exit 1
+          fi
+
+          chmod +x "$PROJECT_DIR/gradlew"
+          if [ -f "$PROJECT_DIR/scripts/fetch-usbdac-aars.sh" ]; then
+            chmod +x "$PROJECT_DIR/scripts/fetch-usbdac-aars.sh"
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Using Android project directory: $PROJECT_DIR"
+
+      - name: Verify usbdac 0.2.6 AARs & offline manifest policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="${{ steps.locate.outputs.project_dir }}"
+          LIBS_DIR="$PROJECT_DIR/app/libs"
+
+          test -f "$LIBS_DIR/usbdac-0.2.6.aar" || { echo "Missing usbdac-0.2.6.aar" >&2; exit 1; }
+          test -f "$LIBS_DIR/usbdac-media3-0.2.6.aar" || { echo "Missing usbdac-media3-0.2.6.aar" >&2; exit 1; }
+          test -f "$LIBS_DIR/SHA256SUMS.txt" || { echo "Missing SHA256SUMS.txt" >&2; exit 1; }
+
+          (
+            cd "$LIBS_DIR"
+            grep -E 'usbdac-(media3-)?0\.2\.6\.aar' SHA256SUMS.txt | sha256sum -c -
+          )
+
+          # Confirm strict offline manifest policy: INTERNET must only appear with tools:node="remove".
+          MANIFEST="$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+          test -f "$MANIFEST" || { echo "Missing AndroidManifest.xml" >&2; exit 1; }
+          grep -A1 'android.permission.INTERNET' "$MANIFEST" | grep -q 'tools:node="remove"' || {
+            echo "ERROR: INTERNET permission is not explicitly removed in AndroidManifest.xml" >&2
+            exit 1
+          }
+
+          # Confirm strict audio engine policy (no AudioTrack fallback replacement).
+          grep -rq 'UsbDacAudioSink' "$PROJECT_DIR/app/src/main/kotlin/" || {
+            echo "ERROR: Expected UsbDacAudioSink from usbdac-media3 not found." >&2
+            exit 1
+          }
+          echo "Verified official usbdac 0.2.6 AAR checksums and offline policy."
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK (API 36)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found at $SDKMANAGER" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "$COMPILE_SDK_PACKAGE" "$BUILD_TOOLS_PACKAGE"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Run Gradle unit tests
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest --stacktrace --console=plain
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleDebug --stacktrace --console=plain
+
+      - name: Verify APK contents and ABIs
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Debug APK was not produced." >&2
+            exit 1
+          fi
+          echo "Built APK: $APK_PATH"
+          ls -lh "$APK_PATH"
+          sha256sum "$APK_PATH"
+
+          LISTING=$(unzip -l "$APK_PATH")
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            echo "$LISTING" | grep -q "lib/$abi/libusbdac.so" || {
+              echo "ERROR: Missing native library lib/$abi/libusbdac.so in APK!" >&2
+              exit 1
+            }
+          done
+          echo "Verified all 4 libusbdac.so ABIs inside Debug APK."
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: puredac-unit-test-reports
+          path: |
+            ${{ steps.locate.outputs.project_dir }}/app/build/reports/tests/testDebugUnitTest/**
+            ${{ steps.locate.outputs.project_dir }}/app/build/test-results/testDebugUnitTest/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: puredac-debug-apk
+          path: ${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
