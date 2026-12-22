@@ -69,6 +69,12 @@ jobs:
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "Using Android project directory: $PROJECT_DIR"
 
+      - name: Apply USB session serialization hotfix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/apply_usb_session_gate.py "${{ steps.locate.outputs.project_dir }}"
+
       - name: Verify usbdac 0.2.6 AARs & offline manifest policy
         shell: bash
         run: |
